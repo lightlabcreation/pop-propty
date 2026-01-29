@@ -1,0 +1,293 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  OWNER
+  TENANT
+}
+
+model Invitation {
+  id        Int      @id @default(autoincrement())
+  email     String
+  role      Role
+  token     String   @unique
+  status    String   @default("Pending") // Pending, Accepted, Expired
+  invitedBy Int
+  inviter   User     @relation("InvitedBy", fields: [invitedBy], references: [id])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model User {
+  id       Int     @id @default(autoincrement())
+  email    String  @unique
+  password String
+  name     String?
+  role     Role    @default(TENANT)
+  phone    String?
+  type     String? @default("Individual")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  refreshTokens RefreshToken[]
+  leases        Lease[]        @relation("TenantLeases")
+  documents     Document[]
+  insurances    Insurance[]
+  tickets       Ticket[]
+  invoices      Invoice[]
+
+  properties Property[] @relation("OwnerProperties")
+
+  sentMessages     Message[] @relation("SentMessages")
+  receivedMessages Message[] @relation("ReceivedMessages")
+  refundAdjustments RefundAdjustment[]
+  invitationsSent  Invitation[] @relation("InvitedBy")
+}
+
+model RefreshToken {
+  id        Int      @id @default(autoincrement())
+  token     String   @unique
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id])
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+model Property {
+  id               Int               @id @default(autoincrement())
+  name             String
+  address          String
+  status           String            @default("Active")
+  ownerId          Int?
+  owner            User?             @relation("OwnerProperties", fields: [ownerId], references: [id])
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  units            Unit[]
+  maintenanceTasks MaintenanceTask[]
+}
+
+enum RentalMode {
+  FULL_UNIT
+  BEDROOM_WISE
+}
+
+model Unit {
+  id          Int        @id @default(autoincrement())
+  name        String
+  propertyId  Int
+  property    Property   @relation(fields: [propertyId], references: [id])
+  status      String     @default("Vacant")
+  rentalMode  RentalMode @default(FULL_UNIT)
+  bedrooms    Int        @default(1)
+  floor       String?    @default("G")
+  rentAmount  Decimal    @default(0.0)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  leases      Lease[]
+  invoices    Invoice[]
+  refundAdjustments RefundAdjustment[]
+}
+
+model Lease {
+  id          Int       @id @default(autoincrement())
+  unitId      Int
+  unit        Unit      @relation(fields: [unitId], references: [id])
+  tenantId    Int
+  tenant      User      @relation("TenantLeases", fields: [tenantId], references: [id])
+  bedroom     String?   // Added for Bedroom-wise rentals
+  startDate   DateTime?
+  endDate     DateTime?
+  status      String    @default("Active")
+  monthlyRent     Decimal?
+  serviceFees     Decimal?
+
+  securityDeposit Decimal?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}
+
+model Insurance {
+  id           Int      @id @default(autoincrement())
+  userId       Int
+  user         User     @relation(fields: [userId], references: [id])
+  provider     String
+  policyNumber String
+  startDate    DateTime
+  endDate      DateTime
+  documentUrl  String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Document {
+  id         Int       @id @default(autoincrement())
+  userId     Int
+  user       User      @relation(fields: [userId], references: [id])
+  name       String
+  type       String
+  expiryDate DateTime?
+  fileUrl    String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+}
+
+model Ticket {
+  id             Int      @id @default(autoincrement())
+  userId         Int
+  user           User     @relation(fields: [userId], references: [id])
+  subject        String
+  description    String
+  priority       String   @default("Low")
+  status         String   @default("Open")
+  propertyId     Int?
+  unitId         Int?
+  attachmentUrls String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model Invoice {
+  id          Int       @id @default(autoincrement())
+  invoiceNo   String    @unique
+  tenantId    Int
+  tenant      User      @relation(fields: [tenantId], references: [id])
+  unitId      Int
+  unit        Unit      @relation(fields: [unitId], references: [id])
+  month       String
+  amount      Decimal
+  rent        Decimal
+  serviceFees Decimal   @default(0.0)
+  totalPaid   Decimal   @default(0.0)
+  status      String    @default("draft")
+  paidAt      DateTime?
+  paymentMethod String?
+  dueDate     DateTime?
+  idempotencyKey String?  @unique
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  transactions Transaction[]
+}
+
+model MaintenanceTask {
+  id         Int       @id @default(autoincrement())
+  name       String
+  propertyId Int?
+  property   Property? @relation(fields: [propertyId], references: [id])
+  type       String
+  frequency  String
+  dueDate    DateTime
+  vendor     String
+  status     String    @default("Upcoming")
+  notes      String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Transaction {
+  id          Int      @id @default(autoincrement())
+  date        DateTime
+  description String
+  type        String   // Income, Expense, Refund
+  amount      Decimal
+  balance     Decimal  @default(0.0)
+  status      String?  @default("Completed")
+  
+  // Relational Accounting
+  invoiceId   Int?
+  invoice     Invoice? @relation(fields: [invoiceId], references: [id])
+  propertyId  Int?
+  ownerId     Int?
+  idempotencyKey String? @unique
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Communication {
+  id        Int     @id @default(autoincrement())
+  type      String // Email, SMS
+  recipient String // All Tenants, John Doe, etc.
+  subject   String?
+  message   String
+  status    String  @default("Sent")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Message {
+  id        Int      @id @default(autoincrement())
+  content   String   @db.Text
+  senderId  Int
+  sender    User     @relation("SentMessages", fields: [senderId], references: [id])
+  receiverId Int
+  receiver  User     @relation("ReceivedMessages", fields: [receiverId], references: [id])
+  isRead    Boolean  @default(false)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model SystemSetting {
+  id        Int      @id @default(autoincrement())
+  key       String   @unique
+  value     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+enum TaxStatus {
+  active
+  inactive
+}
+
+model Tax {
+  id        Int       @id @default(autoincrement())
+  name      String
+  rate      Decimal   @default(0.00) @db.Decimal(10, 2)
+  appliesTo String    @default("Rent") @db.VarChar(50)
+  status    TaxStatus @default(active)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@map("Taxes")
+}
+
+model Account {
+  id             Int      @id @default(autoincrement())
+  accountName    String
+  assetType      String
+  openingBalance Decimal  @default(0.00) @db.Decimal(10, 2)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@map("Accounts")
+}
+
+model RefundAdjustment {
+  id        Int      @id @default(autoincrement())
+  requestId String   @unique // RA-001 etc
+  type      String   // Refund, Adjustment
+  reason    String
+  tenantId  Int
+  tenant    User     @relation(fields: [tenantId], references: [id])
+  unitId    Int
+  unit      Unit     @relation(fields: [unitId], references: [id])
+  amount    Decimal
+  date      DateTime
+  status    String   @default("Pending") // Completed, Applied, Pending
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
